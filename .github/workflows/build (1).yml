@@ -1,0 +1,187 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Criar projeto
+        run: |
+          mkdir -p app/src/main/java/com/pokeidle/quatro
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+            repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+            repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'PokeIdle4'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.pokeidle.quatro'
+            compileSdk 34
+            defaultConfig {
+              applicationId 'com.pokeidle.quatro'
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application android:label="PokeIdle 4" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/pokeidle/quatro/MainActivity.java <<'EOF'
+          package com.pokeidle.quatro;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.WindowManager;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.Toast;
+          import androidx.webkit.WebViewCompat;
+          import androidx.webkit.WebViewFeature;
+
+          public class MainActivity extends Activity {
+              private static final String URL = "https://pokeidle.io";
+              private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+              private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+              private final WebView[] webs = new WebView[4];
+              private final FrameLayout[] panes = new FrameLayout[4];
+              private final LinearLayout[] rows = new LinearLayout[2];
+              private int focus = -1;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(0xFF14171C);
+
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.addView(botao("Todas", v -> mostrar(-1)));
+                  for (int i = 0; i < 4; i++) {
+                      final int n = i;
+                      bar.addView(botao("Conta " + (i + 1), v -> mostrar(n)));
+                  }
+                  bar.addView(botao("Voltar", v -> { if (focus >= 0 && webs[focus].canGoBack()) webs[focus].goBack(); }));
+                  bar.addView(botao("Inicio", v -> { for (int k = 0; k < 4; k++) if (focus < 0 || focus == k) webs[k].loadUrl(URL); }));
+                  bar.addView(botao("Recarregar", v -> { for (WebView w : webs) w.reload(); }));
+                  root.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                  boolean perfis = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
+                  for (int r = 0; r < 2; r++) {
+                      LinearLayout row = new LinearLayout(this);
+                      row.setOrientation(LinearLayout.HORIZONTAL);
+                      rows[r] = row;
+                      root.addView(row, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+                      for (int c = 0; c < 2; c++) {
+                          int i = r * 2 + c;
+                          WebView w = new WebView(this);
+                          if (perfis) WebViewCompat.setProfile(w, "conta" + (i + 1));
+                          WebSettings s = w.getSettings();
+                          s.setJavaScriptEnabled(true);
+                          s.setDomStorageEnabled(true);
+                          s.setMediaPlaybackRequiresUserGesture(false);
+                          w.setWebViewClient(new WebViewClient() {
+                              @Override
+                              public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                                  String u = request.getUrl().toString();
+                                  return !(u.startsWith("http://") || u.startsWith("https://"));
+                              }
+                          });
+                          webs[i] = w;
+                          FrameLayout p = new FrameLayout(this);
+                          p.setPadding(2, 2, 2, 2);
+                          p.addView(w, new FrameLayout.LayoutParams(MATCH, MATCH));
+                          panes[i] = p;
+                          row.addView(p, new LinearLayout.LayoutParams(0, MATCH, 1f));
+                          w.loadUrl(URL);
+                      }
+                  }
+                  setContentView(root);
+                  if (!perfis) {
+                      Toast.makeText(this, "Este WebView nao separa sessoes: atualiza o Android System WebView.", Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              private Button botao(String t, View.OnClickListener l) {
+                  Button b = new Button(this);
+                  b.setText(t);
+                  b.setAllCaps(false);
+                  b.setOnClickListener(l);
+                  return b;
+              }
+
+              private void mostrar(int n) {
+                  focus = n;
+                  for (int i = 0; i < 4; i++) {
+                      panes[i].setVisibility(n < 0 || n == i ? View.VISIBLE : View.GONE);
+                  }
+                  for (int r = 0; r < 2; r++) {
+                      rows[r].setVisibility(n < 0 || n / 2 == r ? View.VISIBLE : View.GONE);
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (focus >= 0 && webs[focus].canGoBack()) webs[focus].goBack();
+                  else if (focus >= 0) mostrar(-1);
+                  else super.onBackPressed();
+              }
+          }
+          EOF
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pokeidle-4-contas
+          path: app/build/outputs/apk/debug/app-debug.apk
