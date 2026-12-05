@@ -1,0 +1,405 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Criar projeto
+        run: |
+          mkdir -p app/src/main/java/com/pokeidle/quatro app/src/main/assets
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+            repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+            repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'PokeIdle4'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.pokeidle.quatro'
+            compileSdk 34
+            defaultConfig {
+              applicationId 'com.pokeidle.quatro'
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application android:label="PokeIdle 4" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/pokeidle/quatro/MainActivity.java <<'EOF'
+          package com.pokeidle.quatro;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.WindowManager;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.Toast;
+          import androidx.webkit.WebViewCompat;
+          import androidx.webkit.WebViewFeature;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+
+          public class MainActivity extends Activity {
+              private static final String URL = "https://pokeidle.io";
+              private static final int N = 2;
+              private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+              private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+              private final WebView[] webs = new WebView[N];
+              private final FrameLayout[] panes = new FrameLayout[N];
+              private int focus = -1;
+              private String autoJs = "";
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  autoJs = lerAsset("auto.js");
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(0xFF14171C);
+
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.addView(botao("Todas", v -> mostrar(-1)));
+                  for (int i = 0; i < N; i++) {
+                      final int n = i;
+                      bar.addView(botao("Conta " + (i + 1), v -> mostrar(n)));
+                  }
+                  bar.addView(botao("Voltar", v -> { if (focus >= 0 && webs[focus].canGoBack()) webs[focus].goBack(); }));
+                  bar.addView(botao("Inicio", v -> { for (int k = 0; k < N; k++) if (focus < 0 || focus == k) webs[k].loadUrl(URL); }));
+                  bar.addView(botao("Recarregar", v -> { for (WebView w : webs) w.reload(); }));
+                  root.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                  boolean perfis = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+                  root.addView(row, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+                  for (int i = 0; i < N; i++) {
+                      WebView w = new WebView(this);
+                      if (perfis) WebViewCompat.setProfile(w, "conta" + (i + 1));
+                      WebSettings s = w.getSettings();
+                      s.setJavaScriptEnabled(true);
+                      s.setDomStorageEnabled(true);
+                      s.setMediaPlaybackRequiresUserGesture(false);
+                      w.setWebViewClient(new WebViewClient() {
+                          @Override
+                          public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                              String u = request.getUrl().toString();
+                              return !(u.startsWith("http://") || u.startsWith("https://"));
+                          }
+
+                          @Override
+                          public void onPageFinished(WebView view, String url) {
+                              super.onPageFinished(view, url);
+                              if (url != null && url.contains("pokeidle.io") && !autoJs.isEmpty()) {
+                                  view.evaluateJavascript(autoJs, null);
+                              }
+                          }
+                      });
+                      webs[i] = w;
+                      FrameLayout p = new FrameLayout(this);
+                      p.setPadding(2, 2, 2, 2);
+                      p.addView(w, new FrameLayout.LayoutParams(MATCH, MATCH));
+                      panes[i] = p;
+                      row.addView(p, new LinearLayout.LayoutParams(0, MATCH, 1f));
+                      w.loadUrl(URL);
+                  }
+                  setContentView(root);
+                  if (!perfis) {
+                      Toast.makeText(this, "Este WebView nao separa sessoes: atualiza o Android System WebView.", Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              private String lerAsset(String nome) {
+                  try (InputStream in = getAssets().open(nome)) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[4096];
+                      int n;
+                      while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                      return out.toString("UTF-8");
+                  } catch (Exception e) {
+                      return "";
+                  }
+              }
+
+              private Button botao(String t, View.OnClickListener l) {
+                  Button b = new Button(this);
+                  b.setText(t);
+                  b.setAllCaps(false);
+                  b.setOnClickListener(l);
+                  return b;
+              }
+
+              private void mostrar(int n) {
+                  focus = n;
+                  for (int i = 0; i < N; i++) {
+                      panes[i].setVisibility(n < 0 || n == i ? View.VISIBLE : View.GONE);
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (focus >= 0 && webs[focus].canGoBack()) webs[focus].goBack();
+                  else if (focus >= 0) mostrar(-1);
+                  else super.onBackPressed();
+              }
+          }
+          EOF
+          cat > app/src/main/assets/auto.js <<'EOF'
+          (function () {
+            if (window.__piaLoaded) return;
+            window.__piaLoaded = true;
+            var KEY = "pia_cfg_v1";
+            var cfg = { ball: null, potion: null, hp: null, ballS: 2.5, potS: 4, hpMin: 40, mode: "ate", on: false };
+            try {
+              var saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+              for (var k in saved) cfg[k] = saved[k];
+            } catch (e) {}
+            cfg.on = false;
+            function save() { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {} }
+            var stat = { ball: 0, pot: 0, msg: "" };
+            var rec = null;
+
+            function visible(el) { return !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)); }
+            function usable(el) {
+              if (!visible(el)) return false;
+              if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
+              var c = typeof el.className === "string" ? el.className : "";
+              return !/disabled/i.test(c);
+            }
+            function pathOf(el) {
+              var parts = [];
+              while (el && el.nodeType === 1 && el !== document.body) {
+                if (el.id) { parts.unshift("#" + CSS.escape(el.id)); break; }
+                var p = el.tagName.toLowerCase();
+                var sib = el.parentNode ? Array.prototype.filter.call(el.parentNode.children, function (c) { return c.tagName === el.tagName; }) : [];
+                if (sib.length > 1) p += ":nth-of-type(" + (sib.indexOf(el) + 1) + ")";
+                parts.unshift(p);
+                el = el.parentNode;
+              }
+              return parts.join(">");
+            }
+            function labelOf(el) { return (el.getAttribute("aria-label") || el.title || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40); }
+            function makeRec(el, withLabel) { return { sel: pathOf(el), tag: el.tagName.toLowerCase(), txt: withLabel ? labelOf(el) : "" }; }
+            function find(r) {
+              if (!r) return null;
+              var el = null;
+              try { el = document.querySelector(r.sel); } catch (e) {}
+              if (el) return el;
+              if (r.txt) {
+                var all = document.getElementsByTagName(r.tag);
+                for (var i = 0; i < all.length; i++) { if (visible(all[i]) && labelOf(all[i]) === r.txt) return all[i]; }
+              }
+              return null;
+            }
+            function fire(el) {
+              var ev = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
+              for (var i = 0; i < ev.length; i++) {
+                try { el.dispatchEvent(new MouseEvent(ev[i], { bubbles: true, cancelable: true, view: window })); } catch (e) {}
+              }
+            }
+            function readHp(el) {
+              if (!el) return null;
+              var t = (el.textContent || "").replace(/\s+/g, " ");
+              var m = t.match(/([\d.,]+)\s*\/\s*([\d.,]+)/);
+              if (m) {
+                var a = parseInt(m[1].replace(/[.,]/g, ""), 10), b = parseInt(m[2].replace(/[.,]/g, ""), 10);
+                if (b > 0) return a / b * 100;
+              }
+              var pm = t.match(/(\d+(?:[.,]\d+)?)\s*%/);
+              if (pm) return parseFloat(pm[1].replace(",", "."));
+              var v = el.getAttribute ? el.getAttribute("aria-valuenow") : null;
+              if (v !== null && v !== undefined) return parseFloat(v) / parseFloat(el.getAttribute("aria-valuemax") || "100") * 100;
+              var w = el.style && el.style.width;
+              if (w && w.indexOf("%") > 0) return parseFloat(w);
+              var c = el.querySelector ? el.querySelector("[style*='width']") : null;
+              if (c && c.style.width.indexOf("%") > 0) return parseFloat(c.style.width);
+              return null;
+            }
+            var NV = /\bNv\.?\s*\d+/i;
+            var KEYW = /proximidade|proximity|proximidad/i;
+            var titleEl = null, titleAt = 0;
+            function findTitle() {
+              var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), n;
+              while ((n = w.nextNode())) {
+                if (KEYW.test(n.nodeValue) && n.parentElement && !box.contains(n.parentElement)) return n.parentElement;
+              }
+              return null;
+            }
+            function leaves(c) {
+              var all = c.querySelectorAll("*"), n = 0;
+              for (var i = 0; i < all.length; i++) {
+                var e = all[i];
+                if (!NV.test(e.textContent || "")) continue;
+                var deeper = false;
+                for (var j = 0; j < e.children.length; j++) { if (NV.test(e.children[j].textContent || "")) { deeper = true; break; } }
+                if (!deeper) n++;
+              }
+              return n;
+            }
+            function countTargets() {
+              var now = Date.now();
+              if ((!titleEl || !titleEl.isConnected) && now - titleAt > 3000) { titleEl = findTitle(); titleAt = now; }
+              var c = titleEl;
+              for (var i = 0; i < 6 && c; i++) {
+                var n = leaves(c);
+                if (n > 0) return n;
+                c = c.parentElement;
+              }
+              return 0;
+            }
+            function jit(s) { return s * 1000 * (0.8 + Math.random() * 0.5); }
+
+            var tBall = 0, tPot = 0;
+            setInterval(function () {
+              if (cfg.on) {
+                var now = Date.now();
+                if (cfg.ball && now >= tBall) {
+                  var b = find(cfg.ball);
+                  if (b && usable(b) && (cfg.mode === "sem" || countTargets() > 0)) { fire(b); stat.ball++; }
+                  tBall = now + jit(cfg.ballS);
+                }
+                if (cfg.potion && cfg.hp && now >= tPot) {
+                  var r = readHp(find(cfg.hp));
+                  if (r !== null && r < cfg.hpMin) {
+                    var p = find(cfg.potion);
+                    if (p && usable(p)) { fire(p); stat.pot++; }
+                  }
+                  tPot = now + jit(cfg.potS);
+                }
+              }
+              render();
+            }, 500);
+
+            function mk(tag, txt, css) { var e = document.createElement(tag); if (txt) e.textContent = txt; e.style.cssText = css || ""; return e; }
+            var BTN = "background:#2b3340;color:#fff;border:1px solid #556;border-radius:8px;padding:8px 10px;margin:2px;font:13px system-ui,sans-serif";
+            var box = mk("div", "", "position:fixed;left:6px;bottom:6px;z-index:2147483647;font:13px system-ui,sans-serif;color:#fff");
+            var bubble = mk("button", "Auto", BTN + ";background:#14171c");
+            var panel = mk("div", "", "display:none;background:rgba(20,23,28,.96);border:1px solid #556;border-radius:10px;padding:8px;width:270px;margin-bottom:6px");
+            var status = mk("div", "", "margin:2px 2px 6px;line-height:1.35");
+            var recRow = mk("div");
+            var bBall = mk("button", "Gravar bola", BTN);
+            var bPot = mk("button", "Gravar poção", BTN);
+            var bHp = mk("button", "Gravar vida", BTN);
+            var modeBtn = mk("button", "", BTN + ";width:100%");
+            var cfgRow = mk("div", "", "margin:6px 2px");
+            var toggle = mk("button", "", BTN + ";width:100%;font-weight:700");
+            var clear = mk("button", "Apagar gravações", BTN + ";width:100%");
+
+            function field(label, key) {
+              var wrap = mk("label", "", "display:flex;justify-content:space-between;align-items:center;margin:3px 0");
+              wrap.appendChild(mk("span", label));
+              var inp = mk("input", "", "width:70px;padding:5px;border-radius:6px;border:1px solid #556;background:#fff;color:#000");
+              inp.type = "number"; inp.step = "any"; inp.value = cfg[key];
+              inp.onchange = function () { var n = parseFloat(inp.value); if (n > 0) { cfg[key] = n; save(); } };
+              wrap.appendChild(inp);
+              cfgRow.appendChild(wrap);
+            }
+            field("Bola a cada (s)", "ballS");
+            field("Poção a cada (s)", "potS");
+            field("Usar poção se vida < (%)", "hpMin");
+
+            recRow.appendChild(bBall); recRow.appendChild(bPot); recRow.appendChild(bHp);
+            panel.appendChild(status); panel.appendChild(recRow); panel.appendChild(modeBtn); panel.appendChild(cfgRow);
+            panel.appendChild(toggle); panel.appendChild(clear);
+            box.appendChild(panel); box.appendChild(bubble);
+            document.documentElement.appendChild(box);
+
+            bubble.onclick = function () { panel.style.display = panel.style.display === "none" ? "block" : "none"; };
+            function startRec(what, hint) { rec = what; stat.msg = hint; render(); }
+            bBall.onclick = function () { startRec("ball", "Toca agora no botão da pokébola, no jogo."); };
+            bPot.onclick = function () { startRec("potion", "Toca agora no botão da poção, no jogo."); };
+            bHp.onclick = function () { startRec("hp", "Toca agora no número ou na barra da vida do teu Pokémon."); };
+            modeBtn.onclick = function () { cfg.mode = cfg.mode === "ate" ? "sem" : "ate"; save(); render(); };
+            toggle.onclick = function () { cfg.on = !cfg.on; stat.msg = ""; render(); };
+            clear.onclick = function () { cfg.ball = cfg.potion = cfg.hp = null; cfg.on = false; save(); stat.msg = "Gravações apagadas."; render(); };
+
+            document.addEventListener("click", function (e) {
+              if (!rec || box.contains(e.target)) return;
+              e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+              var t = e.target, what = rec;
+              rec = null;
+              if (what === "hp") {
+                var el = t;
+                for (var i = 0; i < 5 && el; i++) { if (readHp(el) !== null) break; el = el.parentElement; }
+                if (el && readHp(el) !== null) { cfg.hp = makeRec(el, false); stat.msg = "Vida gravada (" + Math.round(readHp(el)) + "%)."; }
+                else stat.msg = "Não consegui ler a vida aí. Grava outra vez, tocando no número ou na barra.";
+              } else {
+                var btn = t.closest ? (t.closest("button,[role=button],a,[onclick]") || t) : t;
+                cfg[what] = makeRec(btn, true);
+                stat.msg = "Gravado.";
+              }
+              save(); render();
+            }, true);
+
+            function render() {
+              var hp = cfg.hp ? readHp(find(cfg.hp)) : null;
+              status.textContent = "Bola: " + (cfg.ball ? "ok" : "falta") + " | Poção: " + (cfg.potion ? "ok" : "falta") +
+                " | Vida: " + (cfg.hp ? (hp === null ? "não lê" : Math.round(hp) + "%") : "falta") +
+                "  —  alvos: " + countTargets() + ", lançadas: " + stat.ball + ", poções: " + stat.pot + (stat.msg ? "  —  " + stat.msg : "");
+              modeBtn.textContent = cfg.mode === "ate" ? "Modo: até capturar (só com alvos)" : "Modo: sem parar (sempre)";
+              toggle.textContent = cfg.on ? "DESLIGAR (está ligado)" : "LIGAR (está desligado)";
+              toggle.style.background = cfg.on ? "#2e7d32" : "#2b3340";
+              bubble.style.background = cfg.on ? "#2e7d32" : "#14171c";
+              bubble.textContent = rec ? "Toca…" : (cfg.on ? "Auto ON" : "Auto");
+            }
+            render();
+          })();
+          EOF
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pokeidle-4-contas
+          path: app/build/outputs/apk/debug/app-debug.apk
